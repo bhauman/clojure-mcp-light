@@ -1,6 +1,7 @@
 (ns clojure-mcp-light.paren-repair-test
   (:require [babashka.fs :as fs]
             [clojure.test :refer [deftest is testing]]
+            [clojure-mcp-light.hook :as hook]
             [clojure-mcp-light.paren-repair :as pr]))
 
 (deftest process-stdin-test
@@ -51,3 +52,21 @@
           (is (= "(defn bar [x (+ x 2)])" (slurp (fs/file tmp)))))
         (finally
           (fs/delete-if-exists tmp))))))
+
+(deftest process-stdin-cljfmt-flag-test
+  (let [input "(defn foo [x]\n(+ x 1))\n"
+        run (fn [cljfmt?]
+              (let [out (java.io.StringWriter.)
+                    result (binding [*in* (java.io.StringReader. input)
+                                     *out* out
+                                     hook/*enable-cljfmt* cljfmt?]
+                             (pr/process-stdin))]
+                [result (str out)]))]
+    (testing "formats when cljfmt is enabled"
+      (let [[result out] (run true)]
+        (is (true? (:formatted result)))
+        (is (= "(defn foo [x]\n  (+ x 1))\n" out))))
+    (testing "--no-cljfmt leaves formatting alone (#30)"
+      (let [[result out] (run false)]
+        (is (false? (:formatted result)))
+        (is (= input out))))))
