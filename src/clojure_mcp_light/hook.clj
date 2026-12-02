@@ -97,15 +97,39 @@
 
 (defn- babashka-shebang?
   "Checks if a file starts with a Babashka shebang.
-   Returns true if the first line matches a Babashka shebang pattern."
-  [file-path]
-  (when (fs/exists? file-path)
-    (try
-      (with-open [r (io/reader file-path)]
-        (let [line (-> r line-seq first)]
-          (and line
-               (re-matches #"^#!/[^\s]+/(bb|env\s{1,3}bb)(\s.*)?$" line))))
-      (catch Exception _ false))))
+   Returns true if the first line matches a Babashka shebang pattern.
+   Reads the first line from `content` when given, else from disk."
+  ([file-path] (babashka-shebang? file-path nil))
+  ([file-path content]
+   (let [shebang? #(and % (re-matches #"^#!/[^\s]+/(bb|env\s{1,3}bb)(\s.*)?$" %))]
+     (cond
+       content (shebang? (first (string/split-lines content)))
+       (fs/exists? file-path)
+       (try
+         (with-open [r (io/reader file-path)]
+           (shebang? (-> r line-seq first)))
+         (catch Exception _ nil))
+       :else nil))))
+
+(def ^:private bitbake-line
+  "Matches a line that is BitBake syntax and never top-level Clojure:
+  a variable assignment such as `SRC_URI[md5sum] = \"...\"` or a directive
+  such as `inherit pypi`."
+  #"(?m)^(?:(?:export\s+)?[A-Za-z_][\w\-${}:.\[\]/+~]*\s*(?:\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)|(?:inherit|require|include|addtask|deltask|addhandler|EXPORT_FUNCTIONS|python|fakeroot)\s)")
+
+(defn bitbake-file?
+  "True when a .bb path looks like a Yocto/BitBake recipe rather than a
+  Babashka script: it sits under a `recipes-*` directory, or its content
+  (given, or read from disk when the file exists) contains BitBake syntax."
+  ([file-path] (bitbake-file? file-path nil))
+  ([file-path content]
+   (let [content (or content
+                     (when (fs/regular-file? file-path)
+                       (try (slurp file-path :encoding "UTF-8")
+                            (catch Exception _ nil))))]
+     (boolean
+      (or (re-find #"(^|[/\\])recipes-[^/\\]+[/\\]" file-path)
+          (and content (re-find bitbake-line content)))))))
 
 (defn clojure-file?
   "Checks if a file path has a Clojure-related extension or Babashka shebang.
@@ -115,22 +139,26 @@
    - .cljs (ClojureScript)
    - .cljc (Clojure/ClojureScript shared)
    - .cljd (ClojureDart)
-   - .bb (Babashka)
+   - .bb (Babashka, unless it looks like a BitBake recipe; see bitbake-file?)
    - .edn (Extensible Data Notation)
    - .lpy (Basilisp)
 
-   Also detects files starting with a Babashka shebang (`bb`)."
-  [file-path]
-  (when file-path
-    (let [lower-path (string/lower-case file-path)]
-      (or (string/ends-with? lower-path ".clj")
-          (string/ends-with? lower-path ".cljs")
-          (string/ends-with? lower-path ".cljc")
-          (string/ends-with? lower-path ".cljd")
-          (string/ends-with? lower-path ".bb")
-          (string/ends-with? lower-path ".lpy")
-          (string/ends-with? lower-path ".edn")
-          (babashka-shebang? file-path)))))
+   Also detects files starting with a Babashka shebang (`bb`).
+   Pass `content` when the file is not on disk yet (PreToolUse:Write)."
+  ([file-path] (clojure-file? file-path nil))
+  ([file-path content]
+   (when file-path
+     (let [lower-path (string/lower-case file-path)]
+       (or (string/ends-with? lower-path ".clj")
+           (string/ends-with? lower-path ".cljs")
+           (string/ends-with? lower-path ".cljc")
+           (string/ends-with? lower-path ".cljd")
+           (string/ends-with? lower-path ".lpy")
+           (string/ends-with? lower-path ".edn")
+           (if (string/ends-with? lower-path ".bb")
+             (or (babashka-shebang? file-path content)
+                 (not (bitbake-file? file-path content)))
+             (babashka-shebang? file-path content)))))))
 
 (defn load-cljfmt-config
   "Loads the cljfmt configuration that applies to `path`, merged with cljfmt's
@@ -408,7 +436,7 @@
 (defmethod process-hook ["PreToolUse" "Write"]
   [{:keys [tool_input]}]
   (let [{:keys [file_path content]} tool_input]
-    (when (clojure-file? file_path)
+    (when (clojure-file? file_path content)
       (timbre/debug "PreWrite: clojure" file_path)
       (if (delimiter-error? content)
         (let [actual-error? (actual-delimiter-error? content)]
