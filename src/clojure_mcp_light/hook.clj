@@ -5,8 +5,8 @@
   "Claude Code hook for delimiter error detection and repair"
   (:require [babashka.fs :as fs]
             [cheshire.core :as json]
+            [cljfmt.config :as cljfmt-config]
             [cljfmt.core :as cljfmt]
-            [cljfmt.main]
             [clojure.string :as string]
             [clojure.java.io :as io]
             [clojure.tools.cli :refer [parse-opts]]
@@ -132,22 +132,38 @@
           (string/ends-with? lower-path ".edn")
           (babashka-shebang? file-path)))))
 
+(defn load-cljfmt-config
+  "Loads the cljfmt configuration that applies to `path`, merged with cljfmt's
+  defaults. Searches `path` (a file's directory, or a directory) and its
+  parents for .cljfmt.edn, .cljfmt.clj, cljfmt.edn or cljfmt.clj. With no
+  argument, searches from the current directory."
+  ([] (cljfmt-config/load-config))
+  ([path]
+   (let [f (fs/file path)
+         dir (if (fs/directory? f) f (fs/parent (fs/absolutize f)))]
+     (cljfmt-config/load-config (str dir)))))
+
+(defn cljfmt-string
+  "Formats Clojure source `s` with the cljfmt `config` map."
+  [s config]
+  ((cljfmt/wrap-normalize-newlines #(cljfmt/reformat-string % config)) s))
+
 (defn run-cljfmt
-  "Check if file needs formatting using cljfmt.core, then format with cljfmt.main.
-  This avoids shell spawn for check while respecting user's cljfmt config for formatting.
+  "Formats the file with cljfmt using the user's cljfmt config (found from the
+  file's directory upward). The same config decides whether formatting is
+  needed and produces the formatted text.
   Returns true if file was formatted, false otherwise."
   [file-path]
   (when *enable-cljfmt*
     (stats/log-stats! :cljfmt-run {:file-path file-path})
     (try
       (let [original (slurp file-path :encoding "UTF-8")
-            formatted (cljfmt/reformat-string original)]
+            formatted (cljfmt-string original (load-cljfmt-config file-path))]
         (if (not= original formatted)
           (do
             (stats/log-stats! :cljfmt-needed-formatting {:file-path file-path})
             (timbre/debug "Running cljfmt fix on:" file-path)
-            ;; Use cljfmt.main to respect user's environment config
-            (cljfmt.main/-main "fix" file-path)
+            (spit file-path formatted :encoding "UTF-8")
             (stats/log-stats! :cljfmt-fix-succeeded {:file-path file-path})
             (timbre/debug "  cljfmt succeeded")
             true)

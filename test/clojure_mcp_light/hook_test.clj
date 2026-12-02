@@ -281,3 +281,23 @@
           (is (= "(def x 1)" (slurp from :encoding "UTF-8")))
           (is (not (fs/exists? to))))))))
 
+
+(deftest run-cljfmt-uses-user-config-test
+  (let [dir (fs/create-temp-dir)
+        file (str (fs/path dir "f.clj"))
+        default-ok "(defn f [x]\n  (alet [v (get x :k)]\n        {:one 1}))\n"]
+    (try
+      (testing "a file that is correct under cljfmt defaults but not under the user's config is formatted (#31)"
+        (spit (str (fs/path dir ".cljfmt.edn")) "{:extra-indents {alet [[:block 1]]}}")
+        (spit file default-ok)
+        (binding [hook/*enable-cljfmt* true]
+          (is (true? (hook/run-cljfmt file))))
+        (is (= "(defn f [x]\n  (alet [v (get x :k)]\n    {:one 1}))\n" (slurp file))))
+      (testing "the same file is left alone when no config overrides the defaults"
+        (fs/delete (fs/path dir ".cljfmt.edn"))
+        (spit file default-ok)
+        (binding [hook/*enable-cljfmt* true]
+          (is (false? (hook/run-cljfmt file))))
+        (is (= default-ok (slurp file))))
+      (finally
+        (fs/delete-tree dir)))))

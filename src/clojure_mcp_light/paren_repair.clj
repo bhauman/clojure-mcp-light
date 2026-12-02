@@ -4,7 +4,6 @@
 (ns clojure-mcp-light.paren-repair
   "Standalone CLI tool for fixing delimiter errors and formatting Clojure files"
   (:require [babashka.fs :as fs]
-            [cljfmt.core :as cljfmt]
             [clojure.string :as string]
             [clojure-mcp-light.delimiter-repair :refer [delimiter-error? fix-delimiters]]
             [clojure-mcp-light.hook :as hook :refer [clojure-file? fix-and-format-file!]]
@@ -33,7 +32,9 @@
    - :success - boolean indicating overall success
    - :changed - boolean indicating if any changes were made
    - :delimiter-fixed - boolean indicating if delimiter was fixed
-   - :formatted - boolean indicating if code was formatted"
+   - :formatted - boolean indicating if code was formatted
+   Formatting uses the cljfmt config found from the current directory, and is
+   skipped when hook/*enable-cljfmt* is false."
   []
   (let [input (slurp *in*)
         had-delimiter-error? (delimiter-error? input)
@@ -41,10 +42,12 @@
         delimiter-fixed? (and had-delimiter-error? (some? text))]
     (if text
       ;; fix-delimiters succeeded (or no errors)
-      (let [formatted-text (try
-                             (cljfmt/reformat-string text)
-                             (catch Exception _
-                               text))
+      (let [formatted-text (if hook/*enable-cljfmt*
+                             (try
+                               (hook/cljfmt-string text (hook/load-cljfmt-config))
+                               (catch Exception _
+                                 text))
+                             text)
             formatted? (not= text formatted-text)
             changed? (or delimiter-fixed? formatted?)]
         (print formatted-text)
@@ -92,7 +95,7 @@
 
     :else
     ;; Use shared fix-and-format-file! from hook.clj
-    (assoc (fix-and-format-file! file-path true "paren-repair")
+    (assoc (fix-and-format-file! file-path hook/*enable-cljfmt* "paren-repair")
            :file-path file-path)))
 
 ;; ============================================================================
@@ -109,12 +112,17 @@
   (println "When no files are provided, reads from stdin and writes to stdout.")
   (println "If no changes are needed, echoes the input unchanged.")
   (println)
+  (println "Files are formatted with cljfmt, using your .cljfmt.edn if one is")
+  (println "found. Pass --no-cljfmt to only fix delimiters (e.g. if you use zprint).")
+  (println)
   (println "Options:")
+  (println "  --no-cljfmt   Fix delimiters only; do not run cljfmt")
   (println "  -h, --help    Show this help message"))
 
 (defn -main [& args]
   (let [show-help? (some #{"--help" "-h"} args)
-        file-args (remove #{"--help" "-h"} args)]
+        cljfmt? (not (some #{"--no-cljfmt"} args))
+        file-args (remove #{"--help" "-h" "--no-cljfmt"} args)]
 
     (cond
       ;; Help requested
@@ -129,7 +137,8 @@
         ;; Stdin mode: read, process, output to stdout
         (do
           (timbre/set-config! {:appenders {}})
-          (let [result (process-stdin)]
+          (let [result (binding [hook/*enable-cljfmt* cljfmt?]
+                         (process-stdin))]
             (System/exit (if (:success result) 0 1))))
         ;; No stdin and no files - show help
         (do
@@ -141,7 +150,7 @@
       (do
         (timbre/set-config! {:appenders {}})
 
-        (binding [hook/*enable-cljfmt* true]
+        (binding [hook/*enable-cljfmt* cljfmt?]
           (try
             (let [results (doall (map process-file file-args))
                   successes (filter :success results)
