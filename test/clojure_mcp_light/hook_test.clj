@@ -263,7 +263,7 @@
 
           ;; Force fix-and-format-file! to fail so we hit the revert path.
           (with-redefs [hook/fix-and-format-file!
-                        (fn [_ _ _]
+                        (fn [& _]
                           {:success false :delimiter-fixed false :formatted false
                            :message "stub failure"})]
             (let [response (hook/process-hook

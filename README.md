@@ -285,6 +285,7 @@ Add to `~/.claude/settings.json`:
 ### Options
 
 - `--cljfmt` - Enable automatic code formatting with cljfmt
+- `--cljfmt-scope SCOPE` - What `--cljfmt` formats after an Edit: `edited` (default) formats only the top-level forms the edit changed, so code the edit didn't touch keeps its formatting; `file` formats the whole file. A Write always formats the whole file.
 - `--stats` - Enable statistics tracking (logs to `~/.clojure-mcp-light/stats.log`)
 - `--log-level LEVEL` - Set log level (trace, debug, info, warn, error)
 - `--log-file PATH` - Path to log file (default: `./.clojure-mcp-light-hooks.log`)
