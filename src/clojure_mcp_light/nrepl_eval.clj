@@ -500,7 +500,10 @@
         current-dir-servers (filter :matches-cwd valid-servers)
         other-dir-servers (remove :matches-cwd valid-servers)]
     (if (empty? valid-servers)
-      (println "No nREPL servers found.")
+      (do
+        (println "No nREPL servers found.")
+        (println (format "Searched from the current directory (%s)." current-dir))
+        (println "If the project's .nrepl-port is elsewhere, cd to the project root or pass --port."))
       (do
         (println "Discovered nREPL servers:")
         (println)

@@ -301,3 +301,31 @@
         (is (= default-ok (slurp file))))
       (finally
         (fs/delete-tree dir)))))
+
+(deftest bitbake-bb-files-test
+  (let [recipe "SUMMARY = \"test\"\nLICENSE = \"MIT\"\ninherit pypi\n\nSRC_URI[md5sum] = \"deadbeef\"\n"
+        script "#!/usr/bin/env bb\n(require '[babashka.fs :as fs])\n(println (fs/cwd))\n"
+        no-shebang "(ns tasks)\n\n(defn build []\n  (println \"building\"))\n"]
+    (testing "Babashka scripts with and without a shebang are Clojure"
+      (is (hook/clojure-file? "script.bb" script))
+      (is (hook/clojure-file? "tasks.bb" no-shebang))
+      (is (hook/clojure-file? "new-file-not-on-disk.bb")))
+    (testing "BitBake recipes are not Clojure (#29)"
+      (is (not (hook/clojure-file? "python3-foo_0.1.0.bb" recipe)))
+      (is (not (hook/clojure-file? "meta-x/recipes-devtools/foo/foo_1.0.bb")))
+      (is (not (hook/clojure-file? "recipes-core/images/core-image.bb" no-shebang))))
+    (testing "BitBake detection reads the file from disk when no content is given"
+      (let [dir (fs/create-temp-dir)
+            f (str (fs/path dir "foo_1.0.bb"))]
+        (try
+          (spit f recipe)
+          (is (not (hook/clojure-file? f)))
+          (spit f no-shebang)
+          (is (hook/clojure-file? f))
+          (finally (fs/delete-tree dir)))))
+    (testing "PreToolUse:Write leaves a BitBake recipe alone"
+      (is (nil? (hook/process-hook
+                 {:hook_event_name "PreToolUse"
+                  :tool_name "Write"
+                  :tool_input {:file_path "/tmp/python3-foo_0.1.0.bb"
+                               :content (str recipe "do_install() {\n  install -d ${D}\n")}}))))))
