@@ -9,13 +9,16 @@ Simple CLI tools for LLM coding assistants working with Clojure.
 - [`clj-paren-repair-claude-hook`](#clj-paren-repair-claude-hook) - Auto-fix delimiters via hooks (Claude Code)
 - [`clj-paren-repair`](#clj-paren-repair) - On-demand delimiter fix (Gemini CLI, Codex, etc.)
 
-## The Problem
+## Where the project is headed
 
-LLMs produce delimiter errors when editing Clojure code - mismatched parentheses, brackets, and braces. This leads to the **"Paren Edit Death Loop"** where the AI repeatedly fails to fix delimiter errors, wasting tokens and blocking progress.
+clojure-mcp-light started in 2025, when LLMs regularly mangled Clojure's parentheses and got stuck in the "Paren Edit Death Loop": repeated, failing attempts to fix a delimiter error. The paren repair hook and `clj-paren-repair` were built for that.
 
-Secondary problem: LLM coding assistants need to connect to a stateful Clojure REPL for evaluation.
+That has changed. With recent models and harnesses (recent Claude models in Claude Code in particular), delimiter errors have become rare, and when they do happen the model usually gets itself out. I no longer run the paren repair hooks myself. Day to day I mostly use [ClojureMCP](https://github.com/bhauman/clojure-mcp) as a REPL interface, and the part of this project that still matters is the same thing: the REPL.
 
-These tools solve both problems.
+So:
+
+- **Use clojure-mcp-light mainly for `clj-nrepl-eval`**, its nREPL integration. It gives any coding agent with a shell a stateful Clojure REPL, with no MCP server required.
+- **The paren repair tools still work** and will keep getting bug fixes. They're worth having if you drive a model that does struggle with Clojure edits. But they're in maintenance mode, and I don't recommend installing the hook by default anymore.
 
 ## Quick Reference
 
@@ -29,18 +32,18 @@ These tools solve both problems.
 
 **Install hook tool:**
 ```bash
-bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.2
+bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.3
 ```
 **Note:** The hook will not work unless configured in `~/.claude/settings.json` - see configuration section below.
 
 **Install nREPL eval tool:**
 ```bash
-bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.2 --as clj-nrepl-eval --main-opts '["-m" "clojure-mcp-light.nrepl-eval"]'
+bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.3 --as clj-nrepl-eval --main-opts '["-m" "clojure-mcp-light.nrepl-eval"]'
 ```
 
 **Install on-demand repair tool:**
 ```bash
-bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.2 --as clj-paren-repair --main-opts '["-m" "clojure-mcp-light.paren-repair"]'
+bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.3 --as clj-paren-repair --main-opts '["-m" "clojure-mcp-light.paren-repair"]'
 ```
 
 See individual tool sections below for important configuration and usage details.
@@ -79,7 +82,7 @@ Installation is in two steps, installing the command line tool and
 then telling the coding assistants about `clj-nrepl-eval`.
 
 ```bash
-bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.2 --as clj-nrepl-eval --main-opts '["-m" "clojure-mcp-light.nrepl-eval"]'
+bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.3 --as clj-nrepl-eval --main-opts '["-m" "clojure-mcp-light.nrepl-eval"]'
 ```
 
 Or from local checkout:
@@ -231,7 +234,7 @@ transparently fixing delimiter errors behind the scenes.
 ### Installation
 
 ```bash
-bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.2
+bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.3
 ```
 
 Or from local checkout:
@@ -422,7 +425,7 @@ can also edit files via Bash (sed, awk, etc.). Having both tools catches all cas
 ### Installation
 
 ```bash
-bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.2 --as clj-paren-repair --main-opts '["-m" "clojure-mcp-light.paren-repair"]'
+bbin install https://github.com/bhauman/clojure-mcp-light.git --tag v0.2.3 --as clj-paren-repair --main-opts '["-m" "clojure-mcp-light.paren-repair"]'
 ```
 
 Or from local checkout:

@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.3] - 2026-12-03
+
+This release fixes `clj-paren-repair`'s stdin mode, makes `--cljfmt` respect your `.cljfmt.edn` and format only the code an edit changed, and stops the hook from touching Yocto/BitBake `.bb` recipes. The README now recommends clojure-mcp-light mainly for its REPL integration (`clj-nrepl-eval`); the paren repair tools are in maintenance mode.
+
+### Added
+- **`--cljfmt-scope edited|file`** - With `--cljfmt`, an Edit now formats only the top-level forms it changed (`edited`, the default), so untouched code keeps its formatting. `file` restores whole-file formatting (#35, #38)
+- **`clj-paren-repair --no-cljfmt`** - Fix delimiters without formatting, for projects that use zprint or another formatter (#30, #36)
+- **shadow-cljs nREPL port discovery** - `clj-nrepl-eval` also reads `.shadow-cljs/.nrepl-port` (#19)
+
+### Fixed
+- **`clj-paren-repair` stdin mode** - Every piped input failed with "Could not fix delimiter errors" (#34, #32)
+- **cljfmt ignored `.cljfmt.edn` when deciding whether to format** - The user's config is now used both to check and to format (#31, #36)
+- **BitBake `.bb` recipes were mangled** - A `.bb` file is treated as Babashka only with a bb shebang, or when it isn't under `recipes-*` and has no BitBake syntax (#29, #37)
+
+### Changed
+- **`--discover-ports` hint** - When no nREPL server is found, it prints the directory searched and suggests cd'ing to the project root or passing `--port` (#24, #37)
+- **README** - Recommends clojure-mcp-light mainly for `clj-nrepl-eval`; the paren repair tools are in maintenance mode
+
 ## [0.2.2] - 2026-03-14
 
 This release fixes the PreToolUse Write hook so delimiter repairs are actually applied, adds ClojureDart (.cljd) file support, and updates documentation to recommend heredoc for code evaluation.
@@ -188,6 +206,7 @@ This release introduces edit validation metrics, enhanced nREPL connection disco
   - All tests passing
   - Better test coverage for new features
 
+[0.2.3]: https://github.com/bhauman/clojure-mcp-light/releases/tag/v0.2.3
 [0.2.2]: https://github.com/bhauman/clojure-mcp-light/releases/tag/v0.2.2
 [0.2.1]: https://github.com/bhauman/clojure-mcp-light/releases/tag/v0.2.1
 [0.2.0]: https://github.com/bhauman/clojure-mcp-light/releases/tag/v0.2.0
