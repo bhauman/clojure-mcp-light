@@ -11,6 +11,7 @@
             [clojure.java.io :as io]
             [clojure.tools.cli :refer [parse-opts]]
             [clojure-mcp-light.apply-patch :as apply-patch]
+            [clojure-mcp-light.cljfmt-scope :as cljfmt-scope]
             [clojure-mcp-light.delimiter-repair
              :refer [delimiter-error? fix-delimiters actual-delimiter-error?]]
             [clojure-mcp-light.stats :as stats]
@@ -22,6 +23,10 @@
 ;; ============================================================================
 
 (def ^:dynamic *enable-cljfmt* false)
+(def ^:dynamic *cljfmt-scope*
+  "What --cljfmt formats after an edit: :edited (only the top-level forms the
+  edit changed) or :file (the whole file)."
+  :edited)
 (def ^:dynamic *enable-revert* true)
 
 ;; ============================================================================
@@ -30,6 +35,11 @@
 
 (def cli-options
   [[nil "--cljfmt" "Enable cljfmt formatting on files after edit/write"]
+   [nil "--cljfmt-scope SCOPE" "What --cljfmt formats after an edit: edited (changed top-level forms) or file"
+    :id :cljfmt-scope
+    :default :edited
+    :parse-fn keyword
+    :validate [#{:edited :file} "Must be one of: edited, file"]]
    [nil "--no-revert" "Disable automatic file revert on unfixable delimiter errors"
     :id :no-revert
     :default false]
@@ -56,6 +66,9 @@
        "\n"
        "Options:\n"
        "      --cljfmt              Enable cljfmt formatting on files after edit/write\n"
+       "      --cljfmt-scope SCOPE  What --cljfmt formats after an edit (default: edited)\n"
+       "                            edited: only the top-level forms the edit changed\n"
+       "                            file:   the whole file\n"
        "      --no-revert           Disable automatic file revert on unfixable delimiter errors\n"
        "      --stats               Enable statistics tracking for delimiter events\n"
        "                            (default: ~/.clojure-mcp-light/stats.log)\n"
@@ -152,30 +165,38 @@
   "Formats the file with cljfmt using the user's cljfmt config (found from the
   file's directory upward). The same config decides whether formatting is
   needed and produces the formatted text.
+
+  When `before-edit` (the file's text before the edit) is given and
+  *cljfmt-scope* is :edited, only the top-level forms that differ from
+  `before-edit` are formatted; see clojure-mcp-light.cljfmt-scope.
   Returns true if file was formatted, false otherwise."
-  [file-path]
-  (when *enable-cljfmt*
-    (stats/log-stats! :cljfmt-run {:file-path file-path})
-    (try
-      (let [original (slurp file-path :encoding "UTF-8")
-            formatted (cljfmt-string original (load-cljfmt-config file-path))]
-        (if (not= original formatted)
-          (do
-            (stats/log-stats! :cljfmt-needed-formatting {:file-path file-path})
-            (timbre/debug "Running cljfmt fix on:" file-path)
-            (spit file-path formatted :encoding "UTF-8")
-            (stats/log-stats! :cljfmt-fix-succeeded {:file-path file-path})
-            (timbre/debug "  cljfmt succeeded")
-            true)
-          (do
-            (stats/log-stats! :cljfmt-already-formatted {:file-path file-path})
-            (timbre/debug "  No formatting needed")
-            false)))
-      (catch Exception e
-        (stats/log-stats! :cljfmt-fix-failed {:file-path file-path
-                                              :ex-message (ex-message e)})
-        (timbre/debug "  cljfmt error:" (.getMessage e))
-        false))))
+  ([file-path] (run-cljfmt file-path nil))
+  ([file-path before-edit]
+   (when *enable-cljfmt*
+     (stats/log-stats! :cljfmt-run {:file-path file-path})
+     (try
+       (let [original (slurp file-path :encoding "UTF-8")
+             whole (cljfmt-string original (load-cljfmt-config file-path))
+             formatted (if (and before-edit (= :edited *cljfmt-scope*))
+                         (cljfmt-scope/format-changed-forms before-edit original whole)
+                         whole)]
+         (if (not= original formatted)
+           (do
+             (stats/log-stats! :cljfmt-needed-formatting {:file-path file-path})
+             (timbre/debug "Running cljfmt fix on:" file-path)
+             (spit file-path formatted :encoding "UTF-8")
+             (stats/log-stats! :cljfmt-fix-succeeded {:file-path file-path})
+             (timbre/debug "  cljfmt succeeded")
+             true)
+           (do
+             (stats/log-stats! :cljfmt-already-formatted {:file-path file-path})
+             (timbre/debug "  No formatting needed")
+             false)))
+       (catch Exception e
+         (stats/log-stats! :cljfmt-fix-failed {:file-path file-path
+                                               :ex-message (ex-message e)})
+         (timbre/debug "  cljfmt error:" (.getMessage e))
+         false)))))
 
 (defn backup-file
   "Backup file to temp location, returns backup path"
@@ -218,59 +239,64 @@
    - :success - true if file was processed successfully (no unfixable errors)
    - :delimiter-fixed - true if a delimiter error was detected and fixed
    - :formatted - true if file was formatted with cljfmt
-   - :message - human-readable message describing what happened"
-  [file-path enable-cljfmt stats-event-prefix]
-  (try
-    (let [file-content (slurp file-path :encoding "UTF-8")
-          has-delimiter-error? (delimiter-error? file-content)
-          actual-error? (when has-delimiter-error?
-                          (actual-delimiter-error? file-content))]
+   - :message - human-readable message describing what happened
 
-      (when (and has-delimiter-error? actual-error?)
-        (stats/log-event! :delimiter-error stats-event-prefix file-path))
+   `before-edit`, when given, is the file's text before the edit; cljfmt then
+   formats only the forms the edit changed (see run-cljfmt)."
+  ([file-path enable-cljfmt stats-event-prefix]
+   (fix-and-format-file! file-path enable-cljfmt stats-event-prefix nil))
+  ([file-path enable-cljfmt stats-event-prefix before-edit]
+   (try
+     (let [file-content (slurp file-path :encoding "UTF-8")
+           has-delimiter-error? (delimiter-error? file-content)
+           actual-error? (when has-delimiter-error?
+                           (actual-delimiter-error? file-content))]
 
-      (timbre/debug "  Delimiter error:" has-delimiter-error?)
+       (when (and has-delimiter-error? actual-error?)
+         (stats/log-event! :delimiter-error stats-event-prefix file-path))
 
-      (if has-delimiter-error?
+       (timbre/debug "  Delimiter error:" has-delimiter-error?)
+
+       (if has-delimiter-error?
         ;; Has delimiter error - try to fix
-        (do
-          (timbre/debug "  Delimiter error detected, attempting fix")
-          (if-let [fixed-content (fix-delimiters file-content)]
-            (do
-              (when actual-error?
-                (stats/log-event! :delimiter-fixed stats-event-prefix file-path))
-              (timbre/debug "  Fix successful, applying fix")
-              (spit file-path fixed-content :encoding "UTF-8")
-              (let [formatted? (when enable-cljfmt
-                                 (run-cljfmt file-path))]
-                {:success true
-                 :delimiter-fixed true
-                 :formatted (boolean formatted?)
-                 :message "Delimiter errors fixed and formatted"}))
-            (do
-              (when actual-error?
-                (stats/log-event! :delimiter-fix-failed stats-event-prefix file-path))
-              (timbre/error "  Delimiter fix failed")
-              {:success false
-               :delimiter-fixed false
-               :formatted false
-               :message "Could not fix delimiter errors"})))
+         (do
+           (timbre/debug "  Delimiter error detected, attempting fix")
+           (if-let [fixed-content (fix-delimiters file-content)]
+             (do
+               (when actual-error?
+                 (stats/log-event! :delimiter-fixed stats-event-prefix file-path))
+               (timbre/debug "  Fix successful, applying fix")
+               (spit file-path fixed-content :encoding "UTF-8")
+               (let [formatted? (when enable-cljfmt
+                                  (run-cljfmt file-path before-edit))]
+                 {:success true
+                  :delimiter-fixed true
+                  :formatted (boolean formatted?)
+                  :message "Delimiter errors fixed and formatted"}))
+             (do
+               (when actual-error?
+                 (stats/log-event! :delimiter-fix-failed stats-event-prefix file-path))
+               (timbre/error "  Delimiter fix failed")
+               {:success false
+                :delimiter-fixed false
+                :formatted false
+                :message "Could not fix delimiter errors"})))
         ;; No delimiter error - just format if enabled
-        (do
-          (stats/log-event! :delimiter-ok stats-event-prefix file-path)
-          (timbre/debug "  No delimiter errors")
-          (let [formatted? (when enable-cljfmt
-                             (run-cljfmt file-path))]
-            {:success true
-             :delimiter-fixed false
-             :formatted (boolean formatted?)
-             :message (if formatted? "Formatted" "No changes needed")}))))
-    (catch Exception e
-      (timbre/error "  Unexpected error processing file:" (.getMessage e))
-      {:success false
-       :delimiter-fixed false
-       :formatted false
-       :message (str "Error: " (.getMessage e))})))
+         (do
+           (stats/log-event! :delimiter-ok stats-event-prefix file-path)
+           (timbre/debug "  No delimiter errors")
+           (let [formatted? (when enable-cljfmt
+                              (run-cljfmt file-path before-edit))]
+             {:success true
+              :delimiter-fixed false
+              :formatted (boolean formatted?)
+              :message (if formatted? "Formatted" "No changes needed")}))))
+     (catch Exception e
+       (timbre/error "  Unexpected error processing file:" (.getMessage e))
+       {:success false
+        :delimiter-fixed false
+        :formatted false
+        :message (str "Error: " (.getMessage e))}))))
 
 (defn process-pre-write
   "Process content before write operation.
@@ -321,6 +347,15 @@
         (timbre/debug "  Created backup:" backup))
       (catch Exception e
         (timbre/debug "  Backup failed for" path ":" (.getMessage e))))))
+
+(defn- patch-before-edit
+  "The backed-up text of an apply_patch op's source file, or nil."
+  [op session-id]
+  (when-let [source (apply-patch/op-source op)]
+    (let [backup (tmp/backup-path {:session-id session-id} source)]
+      (when (fs/exists? backup)
+        (try (slurp backup :encoding "UTF-8")
+             (catch Exception _ nil))))))
 
 (defn- delete-patch-backups!
   [ops session-id]
@@ -444,8 +479,9 @@
     (when (clojure-file? file_path)
       (timbre/debug "PreEdit: clojure" file_path)
 
-      ;; Only create backup if revert is enabled
-      (when *enable-revert*
+      ;; The backup is used to revert, and as the before-edit text that
+      ;; scoped cljfmt compares against
+      (when (or *enable-revert* *enable-cljfmt*)
         (try
           (let [backup (backup-file file_path session_id)]
             (timbre/debug "  Created backup:" backup)
@@ -469,7 +505,10 @@
       (timbre/debug "PostEdit: clojure" file_path)
       (let [backup (tmp/backup-path {:session-id session_id} file_path)
             backup-exists? (fs/exists? backup)
-            result (fix-and-format-file! file_path *enable-cljfmt* "PostToolUse:Edit")]
+            before-edit (when backup-exists?
+                          (try (slurp backup :encoding "UTF-8")
+                               (catch Exception _ nil)))
+            result (fix-and-format-file! file_path *enable-cljfmt* "PostToolUse:Edit" before-edit)]
 
         (try
           (if (:success result)
@@ -514,7 +553,7 @@
 
 (defmethod process-hook ["PreToolUse" "apply_patch"]
   [{:keys [session_id] :as input}]
-  (when *enable-revert*
+  (when (or *enable-revert* *enable-cljfmt*)
     (backup-patch-sources! (apply-patch/ops input) session_id))
   nil)
 
@@ -528,7 +567,8 @@
                                  :when (and target
                                             (fs/exists? target)
                                             (clojure-file? target))]
-                             (assoc (fix-and-format-file! target *enable-cljfmt* "PostToolUse:apply_patch")
+                             (assoc (fix-and-format-file! target *enable-cljfmt* "PostToolUse:apply_patch"
+                                                          (patch-before-edit op session_id))
                                     :op op
                                     :file-path target)))
               failures (remove :success results)
@@ -608,6 +648,7 @@
 
     ;; Set cljfmt, revert, and stats flags from CLI options
     (binding [*enable-cljfmt* (:cljfmt options)
+              *cljfmt-scope* (:cljfmt-scope options :edited)
               *enable-revert* (not (:no-revert options))
               stats/*enable-stats* enable-stats?
               stats/*stats-file-path* stats-path]
