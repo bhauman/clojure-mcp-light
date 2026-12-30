@@ -332,12 +332,24 @@
       (println (format-divider (:ns msg) env-type))
       (flush))))
 
+(defn eval-succeeded?
+  "Returns true if the messages of an eval op show that it finished without an error.
+  A response with no done status is not a success."
+  [messages]
+  (and (boolean (some #(some #{"done"} (:status %)) messages))
+       (not-any? (fn [{:keys [ex status]}]
+                   (or ex (some #{"error" "eval-error" "interrupted" "namespace-not-found"} status)))
+                 messages)))
+
 (defn eval-expr-with-timeout
   "Evaluate expression with timeout support and interrupt handling.
   If timeout-ms is exceeded, sends an interrupt to the nREPL server.
 
   Uses persistent sessions: reuses existing session ID from per-target session file
-  or creates a new one if none exists. Session persists across invocations."
+  or creates a new one if none exists. Session persists across invocations.
+
+  Returns true if the evaluation finished without an error, and false if any form
+  failed or the timeout was hit."
   [{:keys [host port expr timeout-ms] :or {timeout-ms 120000}}]
   (let [fixed-expr (or (fix-delimiters expr) expr)
         host (or host "localhost")]
@@ -359,13 +371,22 @@
                             {"op" "eval"
                              "code" fixed-expr
                              "id" eval-id})]
-              (output-messages messages env-type cljs-mode?))
+              (output-messages messages env-type cljs-mode?)
+              (eval-succeeded? messages))
             (catch java.net.SocketTimeoutException _
               (println "\n⚠️  Timeout hit, sending nREPL :interrupt …")
               (nc/write-bencode-msg out {"op" "interrupt"
                                          "session" session-id
                                          "interrupt-id" eval-id})
-              (println "✋ Evaluation interrupted."))))))))
+              (println "✋ Evaluation interrupted.")
+              false)))))))
+
+(defn eval-or-exit
+  "Evaluate as eval-expr-with-timeout does, and exit with status 1 if that failed."
+  [opts]
+  (when-not (eval-expr-with-timeout opts)
+    (flush)
+    (System/exit 1)))
 
 ;; ============================================================================
 ;; Command-line interface
@@ -427,6 +448,11 @@
              "  Prefer heredoc via stdin (<<'EOF' ... EOF) to avoid shell escaping issues."
              "  Code can also be provided as a command-line argument."
              "  Arguments take precedence over stdin when both are provided."
+             ""
+             "Exit Status:"
+             "  1 if any form throws or cannot be read, or the timeout is hit. Forms after"
+             "  one that throws are still evaluated. A failing clojure.test run is a value,"
+             "  not an error, so it exits 0."
              ""
              "Workflow:"
              "  1. Use --discover-ports to find nREPL servers in current directory"
@@ -552,11 +578,11 @@
       (println (str "Session reset for " host ":" port))
       ;; If code is provided, continue to evaluate it with new session
       (when-let [expr (get-code arguments)]
-        (eval-expr-with-timeout (cond-> {:host host
-                                         :port port
-                                         :expr expr}
-                                  (:timeout options)
-                                  (assoc :timeout-ms (:timeout options))))))
+        (eval-or-exit (cond-> {:host host
+                               :port port
+                               :expr expr}
+                        (:timeout options)
+                        (assoc :timeout-ms (:timeout options))))))
     (do
       (binding [*out* *err*]
         (println "Error: --port is required for --reset-session")
@@ -600,11 +626,11 @@
               (println (usage summary)))
             (System/exit 1))
           (if-let [port (:port options)]
-            (eval-expr-with-timeout (cond-> {:host (get-host options)
-                                             :port port
-                                             :expr code}
-                                      (:timeout options)
-                                      (assoc :timeout-ms (:timeout options))))
+            (eval-or-exit (cond-> {:host (get-host options)
+                                   :port port
+                                   :expr code}
+                            (:timeout options)
+                            (assoc :timeout-ms (:timeout options))))
             (do
               (binding [*out* *err*]
                 (println "Error: --port is required")
