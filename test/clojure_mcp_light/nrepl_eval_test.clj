@@ -2,6 +2,9 @@
   (:require [clojure.test :refer [deftest is testing]]
             [clojure-mcp-light.nrepl-eval :as ne]
             [clojure-mcp-light.nrepl-client :as nc]
+            [babashka.classpath :as cp]
+            [babashka.nrepl.server :as server]
+            [babashka.process :as p]
             [clojure.java.io :as io]
             [clojure.string]))
 
@@ -127,3 +130,37 @@
       (is (map? result))
       (is (= "done" (first (:status result))))
       (is (= "42" (:value result))))))
+
+(deftest eval-succeeded?-test
+  (testing "needs a done status and no error"
+    (is (true? (ne/eval-succeeded? [{:value "1"} {:status ["done"]}])))
+    (is (false? (ne/eval-succeeded? [{:value "1"}])))
+    (is (false? (ne/eval-succeeded? [])))
+    (is (false? (ne/eval-succeeded? [{:ex "class E" :status ["eval-error"]} {:value "1"} {:status ["done"]}])))
+    (is (false? (ne/eval-succeeded? [{:status ["done" "interrupted"]}])))))
+
+(deftest exit-status-test
+  (let [srv  (server/start-server! {:host "127.0.0.1" :port 0 :quiet true})
+        port (.getLocalPort ^java.net.ServerSocket (:socket srv))
+        run  (fn [& args]
+               (apply p/shell {:out :string :err :string :in "" :continue true}
+                      "bb" "-cp" (cp/get-classpath) "-m" "clojure-mcp-light.nrepl-eval" "-p" port args))]
+    (try
+      (testing "exits 0 when every form evaluates"
+        (is (= 0 (:exit (run "(+ 1 1) (+ 1 2)"))))
+        (is (= 0 (:exit (run "(try (throw (ex-info \"boom\" {})) (catch Exception _ :caught))")))))
+      (testing "exits 1 when a form throws"
+        (is (= 1 (:exit (run "(throw (ex-info \"boom\" {}))"))))
+        (is (= 1 (:exit (run "(throw (ex-info \"boom\" {})) :later")))))
+      (testing "exits 1 when a form cannot be read"
+        (is (= 1 (:exit (run "{:a}")))))
+      (testing "exits 1 after --reset-session too"
+        (is (= 1 (:exit (run "--reset-session" "(throw (ex-info \"boom\" {}))"))))
+        (is (= 0 (:exit (run "--reset-session")))))
+      (testing "exits 1 and keeps its messages when the timeout is hit"
+        (let [{:keys [exit out]} (run "--timeout" "1500" "(Thread/sleep 4000)")]
+          (is (= 1 exit))
+          (is (clojure.string/includes? out "Evaluation interrupted"))))
+      (finally
+        (nc/delete-nrepl-session "127.0.0.1" port)
+        (server/stop-server! srv)))))
